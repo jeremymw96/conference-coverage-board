@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getChief, chiefName } from "@/lib/auth";
 import { getScheduleContext, rotationFor } from "@/lib/engineData";
+import { canonicalConference } from "@/lib/conferenceData";
 import { isCoreLabel } from "@/lib/schedule";
 import type { ChiefComment } from "@/lib/types";
 
@@ -108,7 +109,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (b.conference != null) {
       const conf = String(b.conference).trim();
       if (!conf) return NextResponse.json({ error: "Conference can't be blank." }, { status: 400 });
-      upd.conference = conf;
+      if (conf !== reqRow.conference) upd.conference = await canonicalConference(conf);
     }
     if (b.start_date != null) upd.start_date = b.start_date;
     if (b.end_date != null) upd.end_date = b.end_date;

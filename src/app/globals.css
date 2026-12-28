@@ -306,6 +306,10 @@
   .confpick button .cd{font-size:12px;color:var(--ink-3);font-family:var(--font-mono);margin-top:3px}
   .confpick button.on{border-color:var(--accent);background:var(--accent-soft)}
   .confpick button.on .cd{color:var(--accent-2)}
+  .confmerge{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 20px;font-size:14px;color:var(--ink-2)}
+  .confmerge select{width:auto;max-width:100%;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:6px 10px}
+  .confmerge-err{color:var(--danger-ink)}
+  .filedas{margin:7px 0 0;font-size:13px;color:var(--ink-2)}
 
   /* ---------- Resident form ---------- */
   .formwrap{max-width:660px;margin:0 auto}

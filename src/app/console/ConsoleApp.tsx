@@ -2,6 +2,9 @@
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import { isCoreLabel } from "@/lib/schedule";
+import {
+  ConferenceAlias, resolveConference, academicYear, academicYearLabel,
+} from "@/lib/conferences";
 import { RequestRow, Resident, surnameOf } from "@/lib/types";
 import {
   MON, MONF, DOW, ymd, fmt, fmtISO, fmtRangeISO, dayCountISO, sameDay,
@@ -189,7 +192,7 @@ export default function ConsoleApp({
           {tab === "calendar" && (
             <Calendar reqs={reqs} cal={cal} setCal={setCal} onOpen={gotoRequest} />
           )}
-          {tab === "conferences" && <Conferences reqs={reqs} />}
+          {tab === "conferences" && <Conferences reqs={reqs} refresh={refresh} />}
           {tab === "residents" && <Residents reqs={reqs} residents={residents} />}
           {tab === "admin" && (
             <Admin residents={residents} refreshResidents={refreshResidents} refreshAll={refresh} />
@@ -993,11 +996,77 @@ function Calendar({
 }
 
 /* ───────────────────────── Conferences ───────────────────────── */
-function Conferences({ reqs }: { reqs: RequestRow[] }) {
-  const confs = [...new Set(reqs.map((r) => r.conference))];
-  const [active, setActive] = useState(confs[0] || "");
-  const rows = reqs
-    .filter((r) => r.conference === active && r.status !== "denied")
+type ConfGroup = { id: string; name: string; label: string; rows: RequestRow[] };
+
+function groupConferences(reqs: RequestRow[], aliases: ConferenceAlias[]): ConfGroup[] {
+  const names = [...new Set(reqs.map((r) => r.conference))];
+  const groups = new Map<string, ConfGroup & { year: number }>();
+  for (const r of reqs) {
+    const name = resolveConference(r.conference, aliases, names);
+    const year = academicYear(r.start_date);
+    const id = `${name}|${year}`;
+    if (!groups.has(id)) groups.set(id, { id, name, label: name, year, rows: [] });
+    groups.get(id)!.rows.push(r);
+  }
+  const all = [...groups.values()];
+  // Only spell out the year when the same meeting shows up in more than one.
+  for (const g of all)
+    if (all.some((o) => o.name === g.name && o.year !== g.year)) g.label = `${g.name} ${academicYearLabel(g.year)}`;
+  return all;
+}
+
+function Conferences({ reqs, refresh }: { reqs: RequestRow[]; refresh: () => Promise<void> }) {
+  const [aliases, setAliases] = useState<ConferenceAlias[]>([]);
+  const [picked, setPicked] = useState("");
+  const [target, setTarget] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const loadAliases = useCallback(async () => {
+    const m = await fetch("/api/meta").then((r) => r.json());
+    setAliases(m.aliases || []);
+  }, []);
+  useEffect(() => {
+    loadAliases().catch(() => {});
+  }, [loadAliases]);
+
+  const groups = useMemo(() => groupConferences(reqs, aliases), [reqs, aliases]);
+  const current = groups.find((g) => g.id === picked) || groups[0];
+  const active = current?.label || "";
+  const others = [...new Set(groups.map((g) => g.name))].filter((n) => n !== current?.name).sort();
+
+  function pick(id: string) {
+    setPicked(id);
+    setTarget("");
+    setConfirming(false);
+    setErr(null);
+  }
+  async function combine() {
+    if (!current || !target) return;
+    if (!confirming) return setConfirming(true);
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/admin/conferences", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: current.name, to: target }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error);
+      const year = current.id.split("|").pop();
+      await Promise.all([refresh(), loadAliases()]);
+      pick(`${target}|${year}`);
+    } catch (e) {
+      setErr((e as Error).message || "Couldn't combine those.");
+      setConfirming(false);
+    }
+    setBusy(false);
+  }
+
+  const rows = (current?.rows || [])
+    .filter((r) => r.status !== "denied")
     .sort((a, b) => a.start_date.localeCompare(b.start_date));
   const coverCount = rows.filter((r) => r.coverage_needed).length;
   const totalDays = rows.reduce((s, r) => s + dayCountISO(r.start_date, r.end_date), 0);
@@ -1012,16 +1081,44 @@ function Conferences({ reqs }: { reqs: RequestRow[] }) {
         </p>
       </div>
       <div className="confpick">
-        {confs.map((c) => {
-          const n = reqs.filter((r) => r.conference === c && r.status !== "denied").length;
+        {groups.map((g) => {
+          const n = g.rows.filter((r) => r.status !== "denied").length;
           return (
-            <button key={c} className={c === active ? "on" : ""} onClick={() => setActive(c)}>
-              <div className="cn">{c}</div>
+            <button key={g.id} className={g.id === current?.id ? "on" : ""} onClick={() => pick(g.id)}>
+              <div className="cn">{g.label}</div>
               <div className="cd">{n} going</div>
             </button>
           );
         })}
       </div>
+      {current && others.length > 0 && (
+        <div className="confmerge">
+          <label htmlFor="conf-target">
+            Is <b>{current.name}</b> the same meeting as another one?
+          </label>
+          <select
+            id="conf-target"
+            value={target}
+            onChange={(e) => {
+              setTarget(e.target.value);
+              setConfirming(false);
+              setErr(null);
+            }}
+          >
+            <option value="">Choose a conference</option>
+            {others.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+          <button className="btn sm" disabled={!target || busy} onClick={combine}>
+            {busy ? "Combining…" : confirming ? `Confirm: file under ${target}` : "Combine"}
+          </button>
+          {confirming && !busy && (
+            <button className="btn sm" onClick={() => setConfirming(false)}>Cancel</button>
+          )}
+          {err && <span className="confmerge-err" role="alert">{err}</span>}
+        </div>
+      )}
       {active && (
         <>
           <div className="stats">
