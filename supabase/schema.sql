@@ -58,9 +58,18 @@ create table if not exists requests (
 create index if not exists requests_status_idx on requests(status);
 create index if not exists requests_start_idx  on requests(start_date);
 
+-- Conference names the chiefs have combined -----------------------------------
+create table if not exists conference_aliases (
+  alias_key  text primary key,                  -- normalized spelling, see conferenceKey() in src/lib/conferences.ts
+  canonical  text not null,                     -- the name the board shows
+  created_by text,
+  created_at timestamptz not null default now()
+);
+
 -- Lock everything down; only the server (service role) may read/write ---------
 alter table residents   enable row level security;
 alter table blocks      enable row level security;
 alter table assignments enable row level security;
 alter table requests    enable row level security;
+alter table conference_aliases enable row level security;
 -- (No policies created on purpose — anon & authenticated users get no access.)
