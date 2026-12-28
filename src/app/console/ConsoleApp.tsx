@@ -7,7 +7,7 @@ import {
 } from "@/lib/conferences";
 import { RequestRow, Resident, surnameOf } from "@/lib/types";
 import {
-  MON, MONF, DOW, ymd, fmt, fmtISO, fmtRangeISO, dayCountISO, sameDay,
+  MON, MONF, DOW, ymd, fmt, fmtISO, fmtRangeISO, dayCountISO, sameDay, eachDayISO, fmtDaysISO, toISO,
 } from "@/lib/dates";
 
 /* ───────────────────────── helpers ───────────────────────── */
@@ -47,6 +47,10 @@ function fmtWhen(iso: string) {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
     ", " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
+function CoverDays({ r }: { r: RequestRow }) {
+  if (!r.cover_dates?.length) return <span className="miniflag">⚑ days not set</span>;
+  return <>covering {fmtDaysISO(r.cover_dates)}</>;
+}
 function CoreChip({ rot }: { rot: string | null }) {
   return isCoreLabel(rot || "") ? (
     <span className="chip core">◆ Core</span>
@@ -76,6 +80,7 @@ export default function ConsoleApp({
   const [editReq, setEditReq] = useState<RequestRow | null>(null);
   const [revisionReq, setRevisionReq] = useState<RequestRow | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
+  const [entries, setEntries] = useState<{ title: string; ids: string[] } | null>(null);
   const today = new Date();
   const [cal, setCal] = useState({ m: today.getMonth(), y: today.getFullYear() });
 
@@ -88,13 +93,20 @@ export default function ConsoleApp({
     if (r.residents) setResidents(r.residents);
   }, []);
 
-  async function decide(id: string, body: Record<string, unknown>) {
-    await fetch(`/api/requests/${id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    await refresh();
+  // Returns an error message, or null when it saved.
+  async function decide(id: string, body: Record<string, unknown>): Promise<string | null> {
+    try {
+      const res = await fetch(`/api/requests/${id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) return (await res.json().catch(() => ({}))).error || "That didn't save. Try again.";
+      await refresh();
+      return null;
+    } catch {
+      return "Couldn't reach the server. Check your connection and try again.";
+    }
   }
 
   async function remove(id: string) {
@@ -105,7 +117,16 @@ export default function ConsoleApp({
   const pending = reqs.filter((r) => r.status === "pending");
   const overdue = reqs.filter(isOverdue);
 
+  // The same card actions work from every tab.
+  const actions: CardActions = {
+    onApprove: (r) => setModalReq(r),
+    onDeny: (r) => decide(r.id, { action: "deny" }),
+    onEdit: (r) => setEditReq(r),
+    onRevision: (r) => setRevisionReq(r),
+    onDelete: (r) => remove(r.id),
+  };
   function gotoRequest(id: string) {
+    setEntries(null);
     setTab("board");
     setFilter("all");
     setHighlight(id);
@@ -181,32 +202,41 @@ export default function ConsoleApp({
               reqs={reqs}
               filter={filter}
               setFilter={setFilter}
-              onApprove={(r) => setModalReq(r)}
-              onDeny={(r) => decide(r.id, { action: "deny" })}
-              onEdit={(r) => setEditReq(r)}
-              onRevision={(r) => setRevisionReq(r)}
-              onDelete={(r) => remove(r.id)}
+              {...actions}
               highlight={highlight}
             />
           )}
           {tab === "calendar" && (
-            <Calendar reqs={reqs} cal={cal} setCal={setCal} onOpen={gotoRequest} />
+            <Calendar reqs={reqs} cal={cal} setCal={setCal} onOpen={(id) => setEntries({ title: "Request", ids: [id] })} />
           )}
-          {tab === "conferences" && <Conferences reqs={reqs} refresh={refresh} />}
-          {tab === "residents" && <Residents reqs={reqs} residents={residents} />}
+          {tab === "conferences" && <Conferences reqs={reqs} refresh={refresh} actions={actions} />}
+          {tab === "residents" && (
+            <Residents reqs={reqs} residents={residents} onOpen={(title, ids) => setEntries({ title, ids })} />
+          )}
           {tab === "admin" && (
             <Admin residents={residents} refreshResidents={refreshResidents} refreshAll={refresh} />
           )}
         </main>
       </div>
 
+      {entries && (
+        <EntriesModal
+          title={entries.title}
+          rows={reqs.filter((r) => entries.ids.includes(r.id))}
+          actions={actions}
+          onShow={gotoRequest}
+          onClose={() => setEntries(null)}
+        />
+      )}
+
       {modalReq && (
         <ApproveModal
           req={modalReq}
           onClose={() => setModalReq(null)}
           onDone={async (body) => {
-            await decide(modalReq.id, body);
-            setModalReq(null);
+            const problem = await decide(modalReq.id, body);
+            if (!problem) setModalReq(null);
+            return problem;
           }}
         />
       )}
@@ -233,6 +263,54 @@ export default function ConsoleApp({
         />
       )}
     </>
+  );
+}
+
+type CardActions = {
+  onApprove: (r: RequestRow) => void;
+  onDeny: (r: RequestRow) => void;
+  onEdit: (r: RequestRow) => void;
+  onRevision: (r: RequestRow) => void;
+  onDelete: (r: RequestRow) => void;
+};
+
+/* ───────────────────────── Entries modal ───────────────────────── */
+// Shows request cards over the Calendar and Residents tabs, so chiefs can edit without leaving.
+function EntriesModal({
+  title,
+  rows,
+  actions,
+  onShow,
+  onClose,
+}: {
+  title: string;
+  rows: RequestRow[];
+  actions: CardActions;
+  onShow: (id: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="modal-bg show" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal entries" role="dialog" aria-label={title}>
+        <h3>{title}</h3>
+        <div className="entries-list">
+          {rows.map((r) => (
+            <Card key={r.id} r={r} {...actions} flash={false} />
+          ))}
+          {!rows.length && <div className="empty">No requests to show.</div>}
+        </div>
+        <div className="modal-actions">
+          {rows.length === 1 && (
+            <button className="btn" onClick={() => onShow(rows[0].id)}>
+              Show on review board
+            </button>
+          )}
+          <button className="btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -447,6 +525,7 @@ function Card({
                   <>
                     {r.cover_resident_name}
                     <span className="sub"> · from {r.cover_from || "—"}</span>
+                    <div className="covdays"><CoverDays r={r} /></div>
                   </>
                 ) : (
                   <span className="sub">Not needed</span>
@@ -484,6 +563,11 @@ function Card({
                 </button>
               </>
             )}
+            {r.status === "approved" && (
+              <button className="btn sm" onClick={() => onApprove(r)}>
+                Coverage
+              </button>
+            )}
             <button className="btn sm" onClick={() => onRevision(r)}>
               {r.status === "needs_revision" ? "Add note" : "Request revision"}
             </button>
@@ -516,7 +600,7 @@ function Card({
 }
 
 /* ───────────────────────── Approve modal ───────────────────────── */
-type Cand = { id: string; name: string; surname: string; pgy: number; rot: string; core: boolean; vacation: boolean; out: boolean };
+type Cand = { id: string; name: string; surname: string; pgy: number; rot: string; core: boolean; vacation: boolean; out: boolean; covering: string | null };
 function ApproveModal({
   req,
   onClose,
@@ -524,33 +608,51 @@ function ApproveModal({
 }: {
   req: RequestRow;
   onClose: () => void;
-  onDone: (body: Record<string, unknown>) => void;
+  onDone: (body: Record<string, unknown>) => Promise<string | null>;
 }) {
-  const [needs, setNeeds] = useState<boolean>(isCoreLabel(req.rotation || ""));
+  const changing = req.status === "approved";
+  const [needs, setNeeds] = useState<boolean>(changing ? !!req.coverage_needed : isCoreLabel(req.rotation || ""));
+  const allDays = useMemo(() => eachDayISO(req.start_date, req.end_date), [req.start_date, req.end_date]);
+  const [days, setDays] = useState<string[]>(
+    req.cover_dates?.length ? req.cover_dates : allDays.length === 1 ? allDays : []
+  );
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const daysKey = days.join(",");
   const [suggested, setSuggested] = useState<Cand[]>([]);
   const [rest, setRest] = useState<Cand[]>([]);
-  const [coverId, setCoverId] = useState<string>("");
+  const [coverId, setCoverId] = useState<string>(req.cover_resident_id || "");
 
   useEffect(() => {
-    fetch(`/api/candidates?request_id=${req.id}`)
+    let stale = false;
+    fetch(`/api/candidates?request_id=${req.id}&dates=${daysKey}`)
       .then((r) => r.json())
       .then((d) => {
+        if (stale) return;
         setSuggested(d.suggested || []);
         setRest(d.rest || []);
-        const first = (d.suggested || [])[0] || (d.rest || [])[0];
-        if (first) setCoverId(first.id);
       });
-  }, [req.id]);
+    return () => {
+      stale = true;
+    };
+  }, [req.id, daysKey]);
+
+  function toggleDay(d: string) {
+    setDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].sort()));
+  }
+  const ready = !needs || (!!coverId && days.length > 0);
 
   const all = [...suggested, ...rest];
   const chosen = all.find((c) => c.id === coverId);
   const optLabel = (c: Cand) =>
-    `${c.name} — ${c.rot}${c.core ? " ⚠ core" : ""}${c.vacation ? " · vacation" : ""}${c.out ? " · away" : ""}`;
+    `${c.name} — ${c.rot}${c.core ? " ⚠ core" : ""}${c.vacation ? " · vacation" : ""}${c.out ? " · away" : ""}${
+      c.covering ? ` · covering ${c.covering}` : ""
+    }`;
 
   return (
     <div className="modal-bg show" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal">
-        <h3>Approve &amp; set coverage</h3>
+        <h3>{changing ? "Change coverage" : "Approve & set coverage"}</h3>
         <p className="sub">
           <b>{req.resident_name}</b> · {req.conference} · {fmtRangeISO(req.start_date, req.end_date)} ·{" "}
           {req.rotation} {isCoreLabel(req.rotation || "") ? "(core)" : "(non-core)"}
@@ -568,12 +670,36 @@ function ApproveModal({
         </div>
         {needs && (
           <div className="field">
-            <label style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 7, display: "block" }}>
+            <div className="daypick-label" id="daypick-label">Which days need covering?</div>
+            <div className="daypick" role="group" aria-labelledby="daypick-label">
+              {allDays.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={days.includes(d) ? "on" : ""}
+                  aria-pressed={days.includes(d)}
+                  onClick={() => toggleDay(d)}
+                >
+                  <span>{DOW[ymd(d).getDay()]}</span> {fmtISO(d)}
+                </button>
+              ))}
+              {allDays.length > 1 && (
+                <button
+                  type="button"
+                  className="all"
+                  onClick={() => setDays(days.length === allDays.length ? [] : allDays)}
+                >
+                  {days.length === allDays.length ? "Clear" : "All days"}
+                </button>
+              )}
+            </div>
+            <label htmlFor="cover-who" style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 7, display: "block" }}>
               Who&rsquo;s covering?
             </label>
-            <select value={coverId} onChange={(e) => setCoverId(e.target.value)}>
+            <select id="cover-who" value={coverId} onChange={(e) => setCoverId(e.target.value)}>
+              <option value="">Choose a resident</option>
               {suggested.length > 0 && (
-                <optgroup label="Suggested — non-core & free these dates">
+                <optgroup label={days.length ? "Suggested — non-core & free those days" : "Suggested — non-core & free the whole time"}>
                   {suggested.map((c) => (
                     <option key={c.id} value={c.id}>
                       {optLabel(c)}
@@ -592,8 +718,13 @@ function ApproveModal({
             {chosen && (
               <div className="hint" style={{ marginTop: 9 }}>
                 Pulling <b style={{ color: "var(--ink)" }}>{chosen.name}</b> off{" "}
-                <b style={{ color: "var(--ink)" }}>{chosen.rot}</b>{" "}
-                {chosen.core ? (
+                <b style={{ color: "var(--ink)" }}>{chosen.rot}</b>
+                {days.length > 0 && <> on <b style={{ color: "var(--ink)" }}>{fmtDaysISO(days)}</b></>}{" "}
+                {chosen.covering ? (
+                  <span className="chip flag">already covering {chosen.covering}</span>
+                ) : chosen.out ? (
+                  <span className="chip flag">away</span>
+                ) : chosen.core ? (
                   <span className="chip pending">⚠ core — leaves a gap</span>
                 ) : chosen.vacation ? (
                   <span className="chip flag">on vacation</span>
@@ -604,17 +735,29 @@ function ApproveModal({
             )}
           </div>
         )}
+        {err && <p className="modal-err" role="alert">{err}</p>}
         <div className="modal-actions">
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
           <button
             className="btn ok"
-            onClick={() =>
-              onDone({ action: "approve", coverage_needed: needs, cover_resident_id: needs ? coverId : null })
-            }
+            disabled={!ready || busy}
+            onClick={async () => {
+              setBusy(true);
+              const problem = await onDone({
+                action: changing ? "coverage" : "approve",
+                coverage_needed: needs,
+                cover_resident_id: needs ? coverId : null,
+                cover_dates: needs ? days : [],
+              });
+              if (problem) {
+                setErr(problem);
+                setBusy(false);
+              }
+            }}
           >
-            Approve request
+            {changing ? "Save coverage" : "Approve request"}
           </button>
         </div>
       </div>
@@ -953,7 +1096,9 @@ function Calendar({
                       top: sg.lane * 22,
                     }}
                     title={`${r.resident_name} · ${r.conference} · ${fmtRangeISO(r.start_date, r.end_date)}${
-                      covered ? " · covered by " + r.cover_resident_name : r.status === "pending" ? " · pending" : ""
+                      covered
+                        ? ` · covered by ${r.cover_resident_name}, ${r.cover_dates?.length ? fmtDaysISO(r.cover_dates) : "days not set"}`
+                        : r.status === "pending" ? " · pending" : ""
                     } — click to open`}
                     onClick={() => onOpen(r.id)}
                     onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpen(r.id)}
@@ -962,6 +1107,16 @@ function Calendar({
                       {surnameOf(r.resident_name)} · {confShort(r.conference)}
                     </span>
                     {covered && <span className="cov">{surnameOf(r.cover_resident_name!)}</span>}
+                    {covered &&
+                      wk.days.slice(sg.col, sg.col + sg.span).map((d, i) =>
+                        r.cover_dates?.includes(toISO(d)) ? (
+                          <i
+                            key={i}
+                            className="covday"
+                            style={{ left: `${(i / sg.span) * 100}%`, width: `${100 / sg.span}%` }}
+                          />
+                        ) : null
+                      )}
                   </div>
                 );
               })}
@@ -978,7 +1133,7 @@ function Calendar({
           <i className="lg-pend" /> Pending
         </span>
         <span>
-          <i className="lg-cov2" /> Covered by (green)
+          <i className="lg-cov2" /> Covered by (green line = days covered)
         </span>
         <span>
           <i className="lg-pres" /> ★ Presentation day
@@ -1015,7 +1170,15 @@ function groupConferences(reqs: RequestRow[], aliases: ConferenceAlias[]): ConfG
   return all;
 }
 
-function Conferences({ reqs, refresh }: { reqs: RequestRow[]; refresh: () => Promise<void> }) {
+function Conferences({
+  reqs,
+  refresh,
+  actions,
+}: {
+  reqs: RequestRow[];
+  refresh: () => Promise<void>;
+  actions: CardActions;
+}) {
   const [aliases, setAliases] = useState<ConferenceAlias[]>([]);
   const [picked, setPicked] = useState("");
   const [target, setTarget] = useState("");
@@ -1148,6 +1311,7 @@ function Conferences({ reqs, refresh }: { reqs: RequestRow[]; refresh: () => Pro
                   <th>Presentation</th>
                   <th>Covered by</th>
                   <th>Status</th>
+                  <th>Change</th>
                 </tr>
               </thead>
               <tbody>
@@ -1184,6 +1348,7 @@ function Conferences({ reqs, refresh }: { reqs: RequestRow[]; refresh: () => Pro
                                 {r.cover_resident_name}
                               </div>
                               <div className="pgy">from {r.cover_from || "—"}</div>
+                              <div className="pgy"><CoverDays r={r} /></div>
                             </div>
                           </div>
                         ) : (
@@ -1195,6 +1360,16 @@ function Conferences({ reqs, refresh }: { reqs: RequestRow[]; refresh: () => Pro
                     </td>
                     <td>
                       <StatusChip s={r.status} />
+                    </td>
+                    <td>
+                      <span className="rowacts">
+                        <button className="btn sm" onClick={() => actions.onApprove(r)}>
+                          {r.status === "approved" ? "Coverage" : "Approve"}
+                        </button>
+                        <button className="btn sm" onClick={() => actions.onEdit(r)}>
+                          Edit
+                        </button>
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -1208,7 +1383,15 @@ function Conferences({ reqs, refresh }: { reqs: RequestRow[]; refresh: () => Pro
 }
 
 /* ───────────────────────── Residents (tallies) ───────────────────────── */
-function Residents({ reqs, residents }: { reqs: RequestRow[]; residents: Resident[] }) {
+function Residents({
+  reqs,
+  residents,
+  onOpen,
+}: {
+  reqs: RequestRow[];
+  residents: Resident[];
+  onOpen: (title: string, ids: string[]) => void;
+}) {
   const approved = reqs.filter((r) => r.status === "approved");
   const rows = residents
     .filter((r) => r.active)
@@ -1216,7 +1399,13 @@ function Residents({ reqs, residents }: { reqs: RequestRow[]; residents: Residen
       const mine = approved.filter((r) => r.resident_id === res.id);
       const used = mine.reduce((s, r) => s + dayCountISO(r.start_date, r.end_date), 0);
       const pulled = approved.filter((r) => r.coverage_needed && r.cover_resident_id === res.id).length;
-      return { ...res, used, pulled, trips: mine.length };
+      const pulledDays = approved
+        .filter((r) => r.coverage_needed && r.cover_resident_id === res.id)
+        .reduce((s, r) => s + (r.cover_dates?.length || 0), 0);
+      const ids = reqs
+        .filter((r) => r.resident_id === res.id || (r.coverage_needed && r.cover_resident_id === res.id))
+        .map((r) => r.id);
+      return { ...res, used, pulled, pulledDays, ids, trips: mine.length };
     })
     .sort((a, b) => b.used - a.used || b.pulled - a.pulled);
   const maxUsed = Math.max(4, ...rows.map((r) => r.used));
@@ -1258,6 +1447,7 @@ function Residents({ reqs, residents }: { reqs: RequestRow[]; residents: Residen
               <th>Conf. trips</th>
               <th style={{ width: 150 }}>Absence-days used</th>
               <th style={{ width: 150 }}>Times pulled to cover</th>
+              <th>Requests</th>
             </tr>
           </thead>
           <tbody>
@@ -1291,7 +1481,17 @@ function Residents({ reqs, residents }: { reqs: RequestRow[]; residents: Residen
                     <div className="bar g" style={{ flex: 1 }}>
                       <i style={{ width: (r.pulled / maxPull) * 100 + "%" }} />
                     </div>
+                    {r.pulledDays > 0 && (
+                      <span className="pgy">{r.pulledDays} day{r.pulledDays === 1 ? "" : "s"}</span>
+                    )}
                   </div>
+                </td>
+                <td>
+                  {r.ids.length > 0 && (
+                    <button className="btn sm" onClick={() => onOpen(`${r.full_name}: away or covering`, r.ids)}>
+                      View and edit
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}

@@ -306,6 +306,20 @@
   .confpick button .cd{font-size:12px;color:var(--ink-3);font-family:var(--font-mono);margin-top:3px}
   .confpick button.on{border-color:var(--accent);background:var(--accent-soft)}
   .confpick button.on .cd{color:var(--accent-2)}
+  .modal.entries{max-width:560px;max-height:calc(100vh - 40px);display:flex;flex-direction:column}
+  .entries-list{overflow-y:auto;display:grid;gap:14px;margin-top:8px;padding:2px}
+  .rowacts{display:inline-flex;gap:7px;white-space:nowrap}
+  .modal-err{color:var(--danger-ink);background:var(--danger-soft);border-radius:9px;padding:8px 11px;font-size:13.5px;margin:12px 0 0}
+  .covdays{font-size:12.5px;color:var(--ink-2);margin-top:2px}
+  .daypick-label{font-weight:600;font-size:13.5px;margin-bottom:7px}
+  .daypick{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:16px}
+  .daypick button{border:1px solid var(--border);background:var(--surface);color:var(--ink);border-radius:9px;padding:8px 11px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+  .daypick button span{font-weight:400;color:var(--ink-3)}
+  .daypick button.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-2)}
+  .daypick button.on span{color:var(--accent-2)}
+  .daypick button.all{border-style:dashed;font-weight:500;color:var(--ink-2)}
+  .wk-bars .covday{position:absolute;bottom:0;height:3px;background:var(--ok)}
+  .wk-bars .bar{height:20px;overflow:hidden}
   .confmerge{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 20px;font-size:14px;color:var(--ink-2)}
   .confmerge select{width:auto;max-width:100%;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:6px 10px}
   .confmerge-err{color:var(--danger-ink)}

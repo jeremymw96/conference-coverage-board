@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getChief } from "@/lib/auth";
 import { getScheduleContext, rotationFor } from "@/lib/engineData";
+import { eachDayISO } from "@/lib/dates";
 import { surnameOf } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 // Chief-only: suggest coverage candidates for a request — residents on a non-core
-// rotation who are not themselves away during the request's dates.
+// rotation who are free on the days being covered.
 export async function GET(req: NextRequest) {
   const chief = await getChief();
   if (!chief) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -25,39 +26,49 @@ export async function GET(req: NextRequest) {
 
   const ctx = await getScheduleContext();
 
-  // who is already out during this window (approved or pending) → not pullable
-  const { data: overlaps } = await sb
+  // Only the days that need covering matter. Until the chief picks some, use the whole request.
+  const range = eachDayISO(reqRow.start_date, reqRow.end_date);
+  const asked = (req.nextUrl.searchParams.get("dates") || "").split(",");
+  const picked = range.filter((d) => asked.includes(d));
+  const days = picked.length ? picked : range;
+
+  // Already away, or already covering someone else, on any of those days
+  const { data: others } = await sb
     .from("requests")
-    .select("resident_id,start_date,end_date,status")
+    .select("id,resident_id,resident_name,start_date,end_date,status,cover_resident_id,cover_dates")
     .neq("status", "denied");
   const out = new Set<string>();
-  (overlaps || []).forEach((o) => {
+  const covering = new Map<string, string>();
+  (others || []).forEach((o) => {
+    if (o.resident_id && days.some((d) => d >= o.start_date && d <= o.end_date)) out.add(o.resident_id);
     if (
-      o.resident_id &&
-      o.start_date <= reqRow.end_date &&
-      o.end_date >= reqRow.start_date
+      o.id !== reqRow.id &&
+      o.status === "approved" &&
+      o.cover_resident_id &&
+      days.some((d) => (o.cover_dates || []).includes(d))
     )
-      out.add(o.resident_id);
+      covering.set(o.cover_resident_id, surnameOf(o.resident_name));
   });
 
   const cands = ctx.residents
     .filter((r) => r.active && r.id !== reqRow.resident_id)
     .map((r) => {
-      const rot = rotationFor(r.id, reqRow.start_date, ctx);
+      const rots = days.map((d) => rotationFor(r.id, d, ctx));
       return {
         id: r.id,
         name: r.full_name,
         surname: surnameOf(r.full_name),
         pgy: r.pgy,
-        rot: rot.label,
-        core: rot.core,
-        vacation: rot.vacation,
+        rot: [...new Set(rots.map((x) => x.label))].join(" / "),
+        core: rots.some((x) => x.core),
+        vacation: rots.some((x) => x.vacation),
         out: out.has(r.id),
+        covering: covering.get(r.id) || null,
       };
     });
 
   const suggested = cands
-    .filter((c) => !c.core && !c.vacation && !c.out && c.rot !== "—")
+    .filter((c) => !c.core && !c.vacation && !c.out && !c.covering && c.rot !== "—")
     .sort((a, b) => a.name.localeCompare(b.name));
   const rest = cands
     .filter((c) => !suggested.includes(c))
