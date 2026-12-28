@@ -120,6 +120,7 @@ export default function ConsoleApp({
   // The same card actions work from every tab.
   const actions: CardActions = {
     onApprove: (r) => setModalReq(r),
+    onUnapprove: (r) => decide(r.id, { action: "unapprove" }),
     onDeny: (r) => decide(r.id, { action: "deny" }),
     onEdit: (r) => setEditReq(r),
     onRevision: (r) => setRevisionReq(r),
@@ -268,6 +269,7 @@ export default function ConsoleApp({
 
 type CardActions = {
   onApprove: (r: RequestRow) => void;
+  onUnapprove: (r: RequestRow) => Promise<string | null>;
   onDeny: (r: RequestRow) => void;
   onEdit: (r: RequestRow) => void;
   onRevision: (r: RequestRow) => void;
@@ -320,6 +322,7 @@ function Board({
   filter,
   setFilter,
   onApprove,
+  onUnapprove,
   onDeny,
   onEdit,
   onRevision,
@@ -330,6 +333,7 @@ function Board({
   filter: Filter;
   setFilter: (f: Filter) => void;
   onApprove: (r: RequestRow) => void;
+  onUnapprove: (r: RequestRow) => Promise<string | null>;
   onDeny: (r: RequestRow) => void;
   onEdit: (r: RequestRow) => void;
   onRevision: (r: RequestRow) => void;
@@ -421,6 +425,7 @@ function Board({
               key={r.id}
               r={r}
               onApprove={onApprove}
+              onUnapprove={onUnapprove}
               onDeny={onDeny}
               onEdit={onEdit}
               onRevision={onRevision}
@@ -438,9 +443,60 @@ function Board({
   );
 }
 
+// Two steps, because sending a request back to pending also clears who was covering it.
+function UnapproveButton({
+  r,
+  onUnapprove,
+}: {
+  r: RequestRow;
+  onUnapprove: (r: RequestRow) => Promise<string | null>;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  if (!confirming)
+    return (
+      <button className="btn sm" onClick={() => setConfirming(true)}>
+        Unapprove
+      </button>
+    );
+  return (
+    <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 7, maxWidth: 260, whiteSpace: "normal" }}>
+      <button
+        className="btn ghost-danger sm"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setProblem(await onUnapprove(r));
+          setBusy(false);
+        }}
+      >
+        {r.coverage_needed ? "Send to pending and clear coverage" : "Send to pending"}
+      </button>
+      <button
+        className="btn sm"
+        disabled={busy}
+        onClick={() => {
+          setConfirming(false);
+          setProblem(null);
+        }}
+      >
+        Keep approved
+      </button>
+      {problem && (
+        <span role="alert" style={{ color: "var(--danger)", fontSize: 12.5 }}>
+          {problem}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function Card({
   r,
   onApprove,
+  onUnapprove,
   onDeny,
   onEdit,
   onRevision,
@@ -449,6 +505,7 @@ function Card({
 }: {
   r: RequestRow;
   onApprove: (r: RequestRow) => void;
+  onUnapprove: (r: RequestRow) => Promise<string | null>;
   onDeny: (r: RequestRow) => void;
   onEdit: (r: RequestRow) => void;
   onRevision: (r: RequestRow) => void;
@@ -552,7 +609,7 @@ function Card({
 
         <div className="rc-foot">
           {leftInfo || <span />}
-          <span className="rc-actions">
+          <span className="rc-actions" style={{ alignItems: "center" }}>
             {decidable && (
               <>
                 <button className="btn ok sm" onClick={() => onApprove(r)}>
@@ -568,6 +625,7 @@ function Card({
                 Coverage
               </button>
             )}
+            {r.status === "approved" && <UnapproveButton r={r} onUnapprove={onUnapprove} />}
             <button className="btn sm" onClick={() => onRevision(r)}>
               {r.status === "needs_revision" ? "Add note" : "Request revision"}
             </button>
@@ -1362,10 +1420,13 @@ function Conferences({
                       <StatusChip s={r.status} />
                     </td>
                     <td>
-                      <span className="rowacts">
+                      <span className="rowacts" style={{ alignItems: "center" }}>
                         <button className="btn sm" onClick={() => actions.onApprove(r)}>
                           {r.status === "approved" ? "Coverage" : "Approve"}
                         </button>
+                        {r.status === "approved" && (
+                          <UnapproveButton r={r} onUnapprove={actions.onUnapprove} />
+                        )}
                         <button className="btn sm" onClick={() => actions.onEdit(r)}>
                           Edit
                         </button>
