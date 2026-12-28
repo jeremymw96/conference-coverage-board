@@ -1,4 +1,5 @@
 "use client";
+import { ConferenceAlias, resolveConference } from "@/lib/conferences";
 import { useEffect, useMemo, useState, useCallback } from "react";
 import Link from "next/link";
 import { MONF, DOW, fmt, fmtRange, sameDay, toISO } from "@/lib/dates";
@@ -8,6 +9,7 @@ type Meta = {
   residents: { id: string; full_name: string; pgy: number }[];
   vocab: string[];
   conferences: string[];
+  aliases: ConferenceAlias[];
   blocks: Block[];
   today: string;
 };
@@ -143,6 +145,7 @@ export default function ResidentForm() {
   }
 
   const core = isCoreLabel(rotation);
+  const filedAs = resolveConference(conference, meta?.aliases, meta?.conferences);
 
   return (
     <>
@@ -199,6 +202,11 @@ export default function ResidentForm() {
                   <option key={c} value={c} />
                 ))}
               </datalist>
+              {filedAs && filedAs !== conference.trim() && (
+                <p className="filedas">
+                  This will be filed under <b>{filedAs}</b>.
+                </p>
+              )}
             </div>
 
             <div className="field">
