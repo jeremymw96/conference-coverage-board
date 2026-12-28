@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 // Chief-only: act on a single request.
 //   action "approve"        — approve (carries the coverage decision)
 //   action "coverage"       — change who covers, or which days, on an approved request
+//   action "unapprove"      — send an approved request back to pending and clear its coverage
 //   action "deny"           — deny
 //   action "needs_revision" — flag back to the resident, with a required comment
 //   action "comment"        — add a chief-to-chief note without changing status
@@ -86,6 +87,29 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       })
       .eq("id", params.id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (b.action === "unapprove") {
+    // Match on status too, so a card that another chief just changed isn't overwritten.
+    const { data, error } = await sb
+      .from("requests")
+      .update({
+        status: "pending",
+        decided_by: null,
+        decided_at: null,
+        coverage_needed: null,
+        cover_resident_id: null,
+        cover_resident_name: null,
+        cover_from: null,
+        cover_dates: [],
+      })
+      .eq("id", params.id)
+      .eq("status", "approved")
+      .select("id");
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (!data?.length)
+      return NextResponse.json({ error: "This request is no longer approved. Refresh the page." }, { status: 409 });
     return NextResponse.json({ ok: true });
   }
 
