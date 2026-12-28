@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { getChief } from "@/lib/auth";
 import { isCoreLabel } from "@/lib/schedule";
 import { emailChiefs, baseEmailShell } from "@/lib/email";
+import { canonicalConference } from "@/lib/conferenceData";
 import { fmtRangeISO, dayCountISO } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
@@ -19,13 +20,14 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
   if (!resident) return NextResponse.json({ error: "Unknown resident." }, { status: 400 });
 
-  const conference = String(b.conference || "").trim();
-  if (!conference) return NextResponse.json({ error: "Conference is required." }, { status: 400 });
+  const typedConference = String(b.conference || "").trim();
+  if (!typedConference) return NextResponse.json({ error: "Conference is required." }, { status: 400 });
   if (!b.start_date || !b.end_date)
     return NextResponse.json({ error: "Dates are required." }, { status: 400 });
   if (b.end_date < b.start_date)
     return NextResponse.json({ error: "End date is before start date." }, { status: 400 });
 
+  const conference = await canonicalConference(typedConference);
   const rotation = b.rotation ? String(b.rotation) : null;
   const presentation_dates: string[] = Array.isArray(b.presentation_dates)
     ? b.presentation_dates
