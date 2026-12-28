@@ -4,12 +4,14 @@ import { getChief, chiefName } from "@/lib/auth";
 import { getScheduleContext, rotationFor } from "@/lib/engineData";
 import { canonicalConference } from "@/lib/conferenceData";
 import { isCoreLabel } from "@/lib/schedule";
+import { eachDayISO } from "@/lib/dates";
 import type { ChiefComment } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 // Chief-only: act on a single request.
 //   action "approve"        — approve (carries the coverage decision)
+//   action "coverage"       — change who covers, or which days, on an approved request
 //   action "deny"           — deny
 //   action "needs_revision" — flag back to the resident, with a required comment
 //   action "comment"        — add a chief-to-chief note without changing status
@@ -39,6 +41,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         cover_resident_id: null,
         cover_resident_name: null,
         cover_from: null,
+        cover_dates: [],
         note: b.note != null ? String(b.note) : reqRow.note,
       })
       .eq("id", params.id);
@@ -46,32 +49,40 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     return NextResponse.json({ ok: true });
   }
 
-  if (b.action === "approve") {
+  if (b.action === "approve" || b.action === "coverage") {
+    if (b.action === "coverage" && reqRow.status !== "approved")
+      return NextResponse.json({ error: "Approve the request before changing its coverage." }, { status: 400 });
     const coverageNeeded = !!b.coverage_needed;
     let cover_resident_id: string | null = null;
     let cover_resident_name: string | null = null;
     let cover_from: string | null = null;
+    let cover_dates: string[] = [];
 
-    if (coverageNeeded && b.cover_resident_id) {
+    if (coverageNeeded) {
+      const inRange = eachDayISO(reqRow.start_date, reqRow.end_date);
+      cover_dates = inRange.filter((d) => Array.isArray(b.cover_dates) && b.cover_dates.includes(d));
+      if (!b.cover_resident_id) return NextResponse.json({ error: "Choose who is covering." }, { status: 400 });
+      if (!cover_dates.length)
+        return NextResponse.json({ error: "Choose at least one day to cover." }, { status: 400 });
       const ctx = await getScheduleContext();
       const cover = ctx.residents.find((r) => r.id === b.cover_resident_id);
-      if (cover) {
-        cover_resident_id = cover.id;
-        cover_resident_name = cover.full_name;
-        cover_from = rotationFor(cover.id, reqRow.start_date, ctx).label;
-      }
+      if (!cover) return NextResponse.json({ error: "That resident isn't on the roster." }, { status: 400 });
+      cover_resident_id = cover.id;
+      cover_resident_name = cover.full_name;
+      cover_from = rotationFor(cover.id, cover_dates[0], ctx).label;
     }
 
     const { error } = await sb
       .from("requests")
       .update({
-        status: "approved",
         coverage_needed: coverageNeeded,
         cover_resident_id,
         cover_resident_name,
         cover_from,
-        decided_by: who,
-        decided_at: new Date().toISOString(),
+        cover_dates,
+        ...(b.action === "approve"
+          ? { status: "approved", decided_by: who, decided_at: new Date().toISOString() }
+          : {}),
       })
       .eq("id", params.id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -116,6 +127,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const s = (b.start_date ?? reqRow.start_date) as string;
     const e = (b.end_date ?? reqRow.end_date) as string;
     if (s && e && e < s) return NextResponse.json({ error: "End date is before start date." }, { status: 400 });
+    // If the leave got shorter, drop covered days that are no longer part of it.
+    const covered: string[] = reqRow.cover_dates || [];
+    const kept = covered.filter((d) => d >= s && d <= e);
+    if (kept.length !== covered.length) upd.cover_dates = kept;
     if (b.rotation !== undefined) {
       const rot = b.rotation ? String(b.rotation) : null;
       upd.rotation = rot;
