@@ -31,3 +31,20 @@ export function dayCountISO(a: string, b: string): number {
 export function daysBetween(a: Date, b: Date): number {
   return Math.round((b.getTime() - a.getTime()) / 86400000);
 }
+// Every day from a to b, inclusive.
+export function eachDayISO(a: string, b: string): string[] {
+  const out: string[] = [];
+  for (const d = ymd(a); toISO(d) <= b; d.setDate(d.getDate() + 1)) out.push(toISO(d));
+  return out;
+}
+// ["2027-02-18","2027-02-19","2027-02-21"] -> "Feb 18–19, Feb 21"
+export function fmtDaysISO(days: string[]): string {
+  const sorted = [...days].sort();
+  const runs: [string, string][] = [];
+  for (const d of sorted) {
+    const last = runs[runs.length - 1];
+    if (last && dayCountISO(last[1], d) === 2) last[1] = d;
+    else runs.push([d, d]);
+  }
+  return runs.map(([a, b]) => fmtRangeISO(a, b)).join(", ");
+}

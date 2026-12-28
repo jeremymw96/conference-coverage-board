@@ -32,6 +32,7 @@ export type RequestRow = {
   cover_resident_id: string | null;
   cover_resident_name: string | null;
   cover_from: string | null;
+  cover_dates: string[];
   decided_by: string | null;
   decided_at: string | null;
   note: string;
