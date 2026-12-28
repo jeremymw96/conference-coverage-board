@@ -49,6 +49,7 @@ create table if not exists requests (
   cover_resident_id   uuid references residents(id) on delete set null,
   cover_resident_name text,
   cover_from          text,
+  cover_dates         date[] not null default '{}',  -- days the covering resident actually works; empty = not picked yet
   decided_by          text,
   decided_at          timestamptz,
   note                text default '',
